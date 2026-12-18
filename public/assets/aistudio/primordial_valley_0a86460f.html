@@ -1,0 +1,1036 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Primordial Valley</title>
+<style>
+  :root{
+    --night:#0c1320; --bone:#e8e0cf; --dim:#a39c8a; --ochre:#d9a441;
+    --moss:#7d9b5a; --pond:#4d8fa8; --rust:#c2644a;
+    --panel:rgba(12,19,32,.82); --rule:rgba(232,224,207,.14);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:var(--night);color:var(--bone);
+    font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  #scene{position:fixed;inset:0;display:block;cursor:grab}
+  #scene:active{cursor:grabbing}
+
+  #bar{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:18px;
+    padding:12px 18px;background:linear-gradient(rgba(12,19,32,.9),rgba(12,19,32,0));flex-wrap:wrap}
+  .title{font:italic 600 22px/1 Georgia,"Times New Roman",serif;color:var(--bone);margin-right:6px}
+  .clock{font-variant-numeric:tabular-nums;color:var(--bone)}
+  .clock b{color:var(--ochre);font-weight:600}
+  .counts{display:flex;gap:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
+  .counts i{font-style:normal;color:var(--bone)}
+  .controls{margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  button{background:transparent;color:var(--bone);border:1px solid var(--rule);border-radius:4px;
+    padding:6px 10px;font:inherit;cursor:pointer}
+  button:hover{border-color:var(--dim)}
+  button:focus-visible,input:focus-visible{outline:2px solid var(--ochre);outline-offset:2px}
+  button.on{background:var(--ochre);border-color:var(--ochre);color:#1a1203}
+  label.toggle{display:flex;gap:6px;align-items:center;color:var(--dim);cursor:pointer}
+
+  #side{position:fixed;top:70px;right:14px;bottom:44px;width:330px;overflow:auto;
+    background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px 16px 6px}
+  #side h2{font:italic 17px Georgia,serif;margin:14px 0 8px;color:var(--bone)}
+  #side h2:first-child{margin-top:0}
+  .stat{display:grid;grid-template-columns:1fr auto;gap:2px 10px;font-variant-numeric:tabular-nums}
+  .stat span:nth-child(even){text-align:right;color:var(--bone)}
+  .stat span:nth-child(odd){color:var(--dim)}
+  .rowbar{margin:6px 0}
+  .rowbar .lab{display:flex;justify-content:space-between;color:var(--dim)}
+  .track{height:5px;background:rgba(232,224,207,.1);border-radius:3px;overflow:hidden;margin-top:3px}
+  .track>i{display:block;height:100%;background:var(--moss)}
+  .track>i.warm{background:var(--rust)}
+  .track>i.cool{background:var(--pond)}
+  .facts{margin:6px 0 0;padding:0;list-style:none}
+  .facts li{padding:5px 0;border-top:1px solid var(--rule)}
+  .facts .prov{color:var(--dim);font-size:12px}
+  .muted{color:var(--dim)}
+  #journal{list-style:none;margin:0;padding:0;font-family:Georgia,"Times New Roman",serif;font-size:13.5px}
+  #journal li{padding:7px 0;border-top:1px solid var(--rule);line-height:1.4}
+  #journal time{display:block;font:12px system-ui,sans-serif;color:var(--ochre);margin-bottom:1px;
+    font-variant-numeric:tabular-nums}
+
+  #foot{position:fixed;left:18px;bottom:12px;color:var(--dim);font-size:12px}
+  #note{position:fixed;left:50%;transform:translateX(-50%);top:70px;background:var(--panel);
+    border:1px solid var(--rule);border-radius:4px;padding:8px 12px;display:none;color:var(--bone)}
+
+  @media (max-width:760px){
+    #side{top:auto;bottom:0;left:0;right:0;width:auto;max-height:44vh;border-radius:6px 6px 0 0}
+    .controls{margin-left:0}
+  }
+  @media (prefers-reduced-motion:reduce){ *{transition:none!important} }
+</style>
+</head>
+<body>
+
+<canvas id="scene" aria-label="3D view of the valley"></canvas>
+
+<header id="bar">
+  <div class="title">Primordial Valley</div>
+  <div class="clock" id="clock" aria-live="off"></div>
+  <div class="counts" id="counts"></div>
+  <div class="controls">
+    <button id="pause" aria-pressed="false">Pause</button>
+    <button class="sp" data-speed="1">1x</button>
+    <button class="sp" data-speed="4">4x</button>
+    <button class="sp" data-speed="16">16x</button>
+    <button class="sp" data-speed="64">64x</button>
+    <label class="toggle"><input type="checkbox" id="follow" /> Follow selected</label>
+    <button id="newWorld">New valley</button>
+  </div>
+</header>
+
+<aside id="side" aria-label="Valley details">
+  <h2>The valley</h2>
+  <div class="stat" id="stats"></div>
+  <h2>Inspector</h2>
+  <div id="inspect" class="muted">Click a person or animal to see what it feels and knows.</div>
+  <h2>Journal</h2>
+  <ol id="journal"></ol>
+</aside>
+
+<div id="note"></div>
+<div id="foot">Drag to orbit. Scroll to zoom. Click to inspect. Add ?seed=123 to the address to repeat a valley.</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function main(){
+  if (typeof THREE === 'undefined') {
+    document.body.innerHTML = '<p style="padding:24px;font:16px Georgia,serif">The 3D library could not load. Check your internet connection and reload.</p>';
+    return;
+  }
+
+  // ---------------------------------------------------------------- settings
+  const params = new URLSearchParams(location.search);
+  const seed = (parseInt(params.get('seed'), 10) || ((Math.random() * 1e9) | 0)) >>> 0;
+  const seedInt = seed | 0;
+  let rng = mulberry32(seed);
+  function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const R = () => rng();
+  const RR = (a, b) => a + (b - a) * R();
+  const RI = (a, b) => Math.floor(RR(a, b + 1));
+  const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+
+  const DAY_SEC = 60, DAYS_PER_YEAR = 20, YEAR_SEC = DAY_SEC * DAYS_PER_YEAR;
+  const WORLD_R = 58, POND_R = 9, FIXED = 0.1;
+  const CAP = { human: 30, rabbit: 70, deer: 24, wolf: 12 };
+  const WALK = 1.2, RUN = 3.2;
+  const SPEC = {
+    rabbit: { walk: 0.7, run: 3.0, flee: 12, adult: 0.4, life: 2, gest: 120, cool: 200, litter: [3, 5], breed: 0.02, hungerRate: 0.006 },
+    deer:   { walk: 0.6, run: 4.0, flee: 16, adult: 2,   life: 12, gest: 480, cool: 900, litter: [1, 2], breed: 0.003, hungerRate: 0.005 },
+    wolf:   { walk: 1.0, run: 4.4, flee: 0,  adult: 1.5, life: 9,  gest: 240, cool: 1000, litter: [3, 4], breed: 0.003, hungerRate: 0.003 }
+  };
+  const FACT_TEXT = {
+    eat_blue: 'blue berries are safe to eat',
+    avoid_red: 'red berries make you sick'
+  };
+  const NAMES = ['Ara','Bram','Cael','Dara','Eshe','Fenn','Gida','Hollis','Ilan','Juna','Kaelo','Lisk','Mira','Nuru','Orin','Pax','Qiana','Rhun','Sela','Tomi','Ubi','Vesna','Wren','Yara'];
+  const nameOrder = NAMES.slice().sort(() => R() - 0.5);
+  let nameCount = 0;
+  function nextName(){
+    const i = nameCount++;
+    const base = nameOrder[i % nameOrder.length];
+    const round = Math.floor(i / nameOrder.length);
+    return round ? base + ' ' + ['II','III','IV','V','VI','VII'][round - 1] : base;
+  }
+
+  // ---------------------------------------------------------------- terrain
+  function hash2(x, y){
+    let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(seedInt, 1442695041);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+  function vnoise(x, y){
+    const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  }
+  function fbm(x, y){
+    let s = 0, amp = 0.5, f = 1;
+    for (let i = 0; i < 4; i++){ s += amp * vnoise(x * f, y * f); f *= 2; amp *= 0.5; }
+    return s;
+  }
+  function terrainH(x, z){
+    const n = fbm(x * 0.03 + 50, z * 0.03 + 50);
+    const r = Math.hypot(x, z);
+    let h = (n - 0.45) * 12;
+    h -= Math.max(0, 1 - r / 52) * 3;
+    if (r < POND_R) h = Math.min(h, -1.5 + 1.5 * (r / POND_R) * (r / POND_R));
+    return h;
+  }
+  const WATER_Y = -0.68, WATER_R = POND_R * 0.72;
+
+  // ---------------------------------------------------------------- renderer
+  const canvas = document.getElementById('scene');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0c1320);
+  scene.fog = new THREE.Fog(0x0c1320, 70, 190);
+  const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 400);
+  const hemi = new THREE.HemisphereLight(0xdfe9f2, 0x33402a, 0.6);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffe7bf, 1.0);
+  scene.add(sun); scene.add(sun.target);
+
+  const skinMat = new THREE.MeshLambertMaterial({ color: 0xc9a07a });
+  const legMat = new THREE.MeshLambertMaterial({ color: 0x3b3328 });
+
+  // ---------------------------------------------------------------- build world
+  const humans = [], animals = [], bushes = [], trees = [];
+  const stats = { births: 0, humanDeaths: 0, animalDeaths: 0, wolfKills: 0, learned: 0, poisoned: 0 };
+  const journal = [];
+  let journalVersion = 0;
+  let nextId = 1, simTime = 0, selected = null, paused = false, speed = 1;
+
+  buildTerrain();
+  buildWater();
+  for (let i = 0; i < 95; i++){
+    const a = RR(0, Math.PI * 2), r = RR(POND_R + 4, WORLD_R - 3);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    trees.push(makeTree(x, z, R() < 0.55));
+  }
+  for (let i = 0; i < 46; i++){
+    const a = RR(0, Math.PI * 2), r = RR(POND_R + 4, 42);
+    bushes.push(makeBush(Math.cos(a) * r, Math.sin(a) * r, R() < 0.7 ? 'blue' : 'red'));
+  }
+  for (let i = 0; i < 22; i++) placeAnimal('rabbit');
+  for (let i = 0; i < 8; i++) placeAnimal('deer');
+  for (let i = 0; i < 3; i++) placeAnimal('wolf');
+  seedHumans();
+
+  function buildTerrain(){
+    const N = 120, R2 = WORLD_R;
+    const pos = [], col = [], idx = [];
+    for (let j = 0; j <= N; j++){
+      for (let i = 0; i <= N; i++){
+        const x = -R2 + 2 * R2 * i / N, z = -R2 + 2 * R2 * j / N;
+        const y = terrainH(x, z);
+        pos.push(x, y, z);
+        const n = hash2(i * 3 + 1, j * 7 + 3) * 0.12;
+        let c;
+        if (y < -0.45) c = [0.62, 0.56, 0.38];
+        else if (y < 2.6) c = [0.34 + n, 0.56 + n, 0.25 + n * 0.5];
+        else c = [0.42 + n, 0.45 + n, 0.33];
+        col.push(c[0], c[1], c[2]);
+      }
+    }
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++){
+      const a = j * (N + 1) + i, b = a + 1, c = a + (N + 1), d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    scene.add(mesh);
+  }
+  function buildWater(){
+    const g = new THREE.CircleGeometry(WATER_R, 40);
+    g.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: 0x4d8fa8, transparent: true, opacity: 0.85 }));
+    m.position.y = WATER_Y;
+    scene.add(m);
+  }
+  function makeTree(x, z, pine){
+    const g = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 3, 6),
+      new THREE.MeshLambertMaterial({ color: 0x6a4a2e }));
+    trunk.position.y = 1.5; g.add(trunk);
+    const shade = 0.85 + R() * 0.3;
+    if (pine){
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.5, 4.2, 8),
+        new THREE.MeshLambertMaterial({ color: new THREE.Color(0.18 * shade, 0.36 * shade, 0.24 * shade) }));
+      cone.position.y = 4.4; g.add(cone);
+    } else {
+      const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(2.1, 0),
+        new THREE.MeshLambertMaterial({ color: new THREE.Color(0.32 * shade, 0.55 * shade, 0.27 * shade) }));
+      crown.position.y = 4.1; g.add(crown);
+    }
+    g.position.set(x, terrainH(x, z), z);
+    g.rotation.y = R() * 6;
+    scene.add(g);
+    return g;
+  }
+  function makeBush(x, z, type){
+    const g = new THREE.Group();
+    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.9, 9, 7),
+      new THREE.MeshLambertMaterial({ color: 0x3f7a3a }));
+    leaf.scale.set(1.2, 0.75, 1.2); leaf.position.y = 0.6; g.add(leaf);
+    const berryMat = new THREE.MeshLambertMaterial({ color: type === 'blue' ? 0x3b6fe0 : 0xd23a3a });
+    const berries = [];
+    for (let k = 0; k < 3; k++){
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.13, 7, 6), berryMat);
+      b.position.set(Math.cos(k * 2.1) * 0.6, 1.05 + (k % 2) * 0.15, Math.sin(k * 2.1) * 0.6);
+      g.add(b); berries.push(b);
+    }
+    g.position.set(x, terrainH(x, z), z);
+    scene.add(g);
+    const bush = { type, x, z, berries: 1 + RI(0, 2), regrow: 0, group: g, berryMeshes: berries };
+    updateBushMesh(bush);
+    return bush;
+  }
+  function updateBushMesh(b){
+    b.berryMeshes.forEach((m, i) => { m.visible = i < b.berries; });
+  }
+
+  // ---------------------------------------------------------------- entities
+  function dist(a, b){ return Math.hypot(a.x - b.x, a.z - b.z); }
+  function adultsNear(x, z, r){
+    let n = 0;
+    for (const h of humans) if (h.alive && h.age >= 15 && Math.hypot(h.x - x, h.z - z) < r) n++;
+    return n;
+  }
+  function nearest(list, x, z, maxD, filter){
+    let best = null, bd = maxD;
+    for (const e of list){
+      if (!e.alive) continue;
+      if (filter && !filter(e)) continue;
+      const d = Math.hypot(e.x - x, e.z - z);
+      if (d < bd){ bd = d; best = e; }
+    }
+    return best ? { e: best, d: bd } : null;
+  }
+  function inCover(x, z){
+    for (const t of trees){ const dx = t.position.x - x, dz = t.position.z - z; if (dx * dx + dz * dz < 4.8) return true; }
+    for (const b of bushes){ const dx = b.x - x, dz = b.z - z; if (dx * dx + dz * dz < 4.8) return true; }
+    return false;
+  }
+  function countSpecies(s){ let n = 0; for (const a of animals) if (a.alive && a.species === s) n++; return n; }
+  function countHumans(){ let n = 0; for (const h of humans) if (h.alive) n++; return n; }
+
+  function makeHuman(o){
+    const h = {
+      kind: 'human', id: nextId++, name: nextName(), sex: o.sex,
+      age: o.age, stage: 'adult', x: o.x, z: o.z, heading: 0, moving: 0,
+      home: { x: o.x, z: o.z }, alive: true, health: 1,
+      hunger: o.hunger ?? 0.3, thirst: 0.3, fatigue: 0.2, fear: 0, social: 0.4,
+      facts: new Map(), action: 'idle', actT: 0, target: null, teachT: 0,
+      partner: null, pregnancy: -1, caregiver: o.caregiver || null, sick: 0,
+      wp: null, wpT: 0, cause: null, mesh: null
+    };
+    h.stage = stageOf(h.age);
+    humans.push(h);
+    h.mesh = buildHumanMesh(h);
+    scene.add(h.mesh);
+    return h;
+  }
+  function stageOf(age){ return age < 1 ? 'infant' : age < 15 ? 'child' : age < 55 ? 'adult' : 'elder'; }
+
+  function seedHumans(){
+    const angles = [0.2, 1.5, 2.8, 4.1, 5.2, 0.9];
+    const spots = angles.map(a => ({ x: Math.cos(a) * 16, z: Math.sin(a) * 16 }));
+    const mother = makeHuman({ sex: 'F', age: 26, x: spots[0].x, z: spots[0].z, hunger: 0.35 });
+    const infant = makeHuman({ sex: 'F', age: 0.4, x: spots[0].x + 0.6, z: spots[0].z, caregiver: mother, hunger: 0.2 });
+    const father = makeHuman({ sex: 'M', age: 28, x: spots[1].x, z: spots[1].z, hunger: 0.3 });
+    const w2 = makeHuman({ sex: 'F', age: 31, x: spots[2].x, z: spots[2].z, hunger: 0.4 });
+    const m2 = makeHuman({ sex: 'M', age: 33, x: spots[3].x, z: spots[3].z, hunger: 0.2 });
+    const kid = makeHuman({ sex: 'M', age: 8, x: spots[4].x, z: spots[4].z, caregiver: w2, hunger: 0.3 });
+    mother.partner = father; father.partner = mother;
+    m2.partner = w2; w2.partner = m2;
+    void infant; void kid;
+    log('The valley is quiet. Six people, one infant, and no knowledge of berries, fire, or each other.');
+  }
+
+  function placeAnimal(species){
+    for (let tries = 0; tries < 40; tries++){
+      const a = RR(0, Math.PI * 2), r = RR(POND_R + 5, 50);
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (species !== 'wolf' || r > 36 || tries > 20){
+        return spawnAnimal(species, x, z, RR(0.5, 4), R() < 0.5 ? 'F' : 'M', { x, z });
+      }
+    }
+  }
+  function spawnAnimal(species, x, z, age, sex, home){
+    const a = {
+      kind: 'animal', species, id: nextId++, x, z, heading: 0, moving: 0,
+      age, sex, alive: true, health: 1, hunger: 0.2, pregnancy: -1, cooldown: 0,
+      home: { x: home ? home.x : x, z: home ? home.z : z }, wp: null, wpT: 0, mesh: null
+    };
+    animals.push(a);
+    a.mesh = buildAnimalMesh(a);
+    scene.add(a.mesh);
+    return a;
+  }
+
+  // ---------------------------------------------------------------- meshes
+  function legOn(g, x, z, hip, len, mat, rad){
+    const piv = new THREE.Group();
+    piv.position.set(x, hip, z);
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad * 0.8, len, 6), mat);
+    leg.position.y = -len / 2;
+    piv.add(leg); g.add(piv);
+    return piv;
+  }
+  function buildHumanMesh(h){
+    const g = new THREE.Group();
+    const cloth = new THREE.MeshLambertMaterial({ color: h.sex === 'M' ? 0x6e5a3a : 0x9a4f6e });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.27, 0.9, 10), cloth);
+    body.position.y = 0.95; g.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), skinMat);
+    head.position.y = 1.6; g.add(head);
+    g.userData.legs = [legOn(g, -0.12, 0, 0.5, 0.55, legMat, 0.08), legOn(g, 0.12, 0, 0.5, 0.55, legMat, 0.08)];
+    g.userData.entity = h;
+    return g;
+  }
+  function buildAnimalMesh(a){
+    const g = new THREE.Group();
+    g.userData.entity = a;
+    if (a.species === 'rabbit'){
+      const col = new THREE.MeshLambertMaterial({ color: a.sex === 'F' ? 0xd9cbb0 : 0xa98b62 });
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 9, 7), col);
+      body.scale.set(0.8, 0.7, 1.1); body.position.y = 0.26; g.add(body);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), col);
+      head.position.set(0, 0.42, 0.28); g.add(head);
+      for (const sx of [-0.06, 0.06]){
+        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.3, 0.04), col);
+        ear.position.set(sx, 0.62, 0.26); g.add(ear);
+      }
+    } else if (a.species === 'deer'){
+      const col = new THREE.MeshLambertMaterial({ color: 0x9b6b3d });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.5, 1.1), col);
+      body.position.y = 1.0; g.add(body);
+      const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.55, 0.22), col);
+      neck.position.set(0, 1.35, 0.5); neck.rotation.x = -0.4; g.add(neck);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.42), col);
+      head.position.set(0, 1.6, 0.7); g.add(head);
+      const rump = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.04), new THREE.MeshLambertMaterial({ color: 0xeee6d2 }));
+      rump.position.set(0, 1.05, -0.57); g.add(rump);
+      g.userData.legs = [[-0.2, 0.42], [0.2, 0.42], [-0.2, -0.42], [0.2, -0.42]].map(([x, z]) => legOn(g, x, z, 0.72, 0.72, col, 0.07));
+    } else {
+      const col = new THREE.MeshLambertMaterial({ color: 0x7d7f85 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.46, 1.15), col);
+      body.position.y = 0.7; g.add(body);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.28, 0.4), col);
+      head.position.set(0, 0.92, 0.7); g.add(head);
+      const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 0.6, 6), col);
+      tail.position.set(0, 0.8, -0.8); tail.rotation.x = 1.0; g.add(tail);
+      g.userData.legs = [[-0.16, 0.4], [0.16, 0.4], [-0.16, -0.4], [0.16, -0.4]].map(([x, z]) => legOn(g, x, z, 0.5, 0.5, col, 0.08));
+    }
+    return g;
+  }
+
+  // ---------------------------------------------------------------- knowledge and logs
+  function learn(e, key, prov, from){
+    if (e.facts.has(key)) return false;
+    e.facts.set(key, { prov, from: from ? from.name : 'nature', t: simTime });
+    stats.learned++;
+    const via = prov === 'trial' ? 'by trying it' : prov === 'observation' ? `by watching ${from.name}` : `from ${from.name}`;
+    log(`${e.name} learned that ${FACT_TEXT[key]}, ${via}.`);
+    return true;
+  }
+  function observe(eater, key, p){
+    for (const o of humans){
+      if (o === eater || !o.alive) continue;
+      if (dist(o, eater) < 8 && R() < p) learn(o, key, 'observation', eater);
+    }
+  }
+  function log(text){
+    journal.unshift({ t: simTime, text });
+    if (journal.length > 120) journal.pop();
+    journalVersion++;
+  }
+  function kill(e, cause){
+    if (!e.alive) return;
+    e.alive = false; e.cause = cause;
+    if (e.mesh) e.mesh.visible = false;
+    if (e.kind === 'human'){
+      stats.humanDeaths++;
+      if (e.partner && e.partner.partner === e) e.partner.partner = null;
+      const ageTxt = e.age < 1 ? 'as an infant' : `at ${Math.floor(e.age)}`;
+      log(`${e.name} died ${ageTxt}: ${cause}.`);
+      if (selected === e) selected = null;
+    } else stats.animalDeaths++;
+  }
+
+  // ---------------------------------------------------------------- movement
+  function moveTo(e, tx, tz, speed, dt){
+    const dx = tx - e.x, dz = tz - e.z, d = Math.hypot(dx, dz);
+    if (d < 1e-3) return 0;
+    const step = Math.min(d, speed * dt);
+    let nx = e.x + dx / d * step, nz = e.z + dz / d * step;
+    const lim = POND_R * 0.85, pr = Math.hypot(nx, nz);
+    if (pr < lim){ const a = Math.atan2(nz, nx); nx = Math.cos(a) * lim; nz = Math.sin(a) * lim; }
+    const lr = Math.hypot(nx, nz), maxr = WORLD_R - 2;
+    if (lr > maxr){ nx *= maxr / lr; nz *= maxr / lr; }
+    e.heading = Math.atan2(dx, dz);
+    e.x = nx; e.z = nz; e.moving = speed;
+    return Math.hypot(tx - nx, tz - nz);
+  }
+  function wander(e, dt, speed, radius){
+    e.wpT -= dt;
+    if (!e.wp || e.wpT <= 0 || dist(e, e.wp) < 0.8){
+      const a = R() * Math.PI * 2, r = Math.sqrt(R()) * radius;
+      e.wp = { x: e.home.x + Math.cos(a) * r, z: e.home.z + Math.sin(a) * r };
+      e.wpT = 6 + R() * 6;
+    }
+    moveTo(e, e.wp.x, e.wp.z, speed, dt);
+  }
+
+  // ---------------------------------------------------------------- humans
+  function fertileAdult(h){
+    return h.alive && h.age >= 18 && h.age <= (h.sex === 'F' ? 40 : 50);
+  }
+  function findFood(h){
+    const known = h.facts.has('eat_blue');
+    const desperate = h.hunger > 0.6;
+    if (!known && !desperate) return null;
+    const allowRed = !h.facts.has('avoid_red') && !known;
+    let best = null, bd = 60;
+    for (const b of bushes){
+      if (b.berries <= 0) continue;
+      if (known){ if (b.type !== 'blue') continue; }
+      else if (b.type === 'red' && !allowRed) continue;
+      const d = Math.hypot(b.x - h.x, b.z - h.z);
+      if (d < bd){ bd = d; best = b; }
+    }
+    return best ? { e: best, d: bd } : null;
+  }
+  function decide(h){
+    const cands = [];
+    const w = nearest(animals, h.x, h.z, 18, a => a.species === 'wolf');
+    if (w && w.d < 14) cands.push({ a: 'flee', s: 3.2 + h.fear * 2 + (14 - w.d) / 14, ref: w.e });
+    if (h.stage === 'infant'){
+      const mom = h.caregiver && h.caregiver.alive ? h.caregiver : null;
+      if (mom && dist(h, mom) > 5) cands.push({ a: 'follow', s: 1.3, ref: mom });
+      else cands.push({ a: 'play', s: 0.25 + R() * 0.1 });
+      cands.push({ a: 'explore', s: 0.15 + R() * 0.2 });
+      let pick = cands[0];
+      for (const c of cands) if (c.s > pick.s) pick = c;
+      return pick;
+    }
+    if (h.thirst > 0.3) cands.push({ a: 'drink', s: h.thirst * h.thirst * 2.2 });
+    const food = findFood(h);
+    if (food && h.hunger > 0.25){
+      const known = h.facts.has('eat_blue');
+      cands.push({ a: 'forage', s: known ? h.hunger * h.hunger * 2 : h.hunger * 1.1, ref: food.e });
+    }
+    if (h.fatigue > 0.5) cands.push({ a: 'rest', s: h.fatigue * h.fatigue * 1.8 });
+    if (h.stage === 'child'){
+      const mom = h.caregiver && h.caregiver.alive ? h.caregiver : null;
+      if (mom && dist(h, mom) > 5) cands.push({ a: 'follow', s: 1.3, ref: mom });
+      else cands.push({ a: 'play', s: 0.25 + R() * 0.1 });
+    } else {
+      if (h.age >= 18 && h.hunger < 0.6 && h.thirst < 0.6){
+        const kid = nearest(humans, h.x, h.z, 16, k => k.stage === 'child' &&
+          [...h.facts.keys()].some(f => !k.facts.has(f)));
+        if (kid && h.facts.size > 0) cands.push({ a: 'teach', s: 0.6 + h.social * 0.2, ref: kid.e });
+      }
+      if (h.partner && h.partner.alive) cands.push({ a: 'stay', s: dist(h, h.partner) > 6 ? 0.75 : 0.25, ref: h.partner });
+      else if (fertileAdult(h)){
+        const m = nearest(humans, h.x, h.z, 30, k => k.sex !== h.sex && fertileAdult(k) && !k.partner);
+        if (m) cands.push({ a: 'court', s: 0.3 + h.social * 0.5, ref: m.e });
+      }
+    }
+    cands.push({ a: 'explore', s: 0.15 + R() * 0.2 });
+    let best = cands[0];
+    for (const c of cands) if (c.s > best.s) best = c;
+    return best;
+  }
+  const ACTION_TIME = { flee: 4, drink: 20, forage: 25, rest: 14, follow: 10, play: 6, explore: 12, teach: 12, court: 12, stay: 8 };
+  function setAction(h, c){
+    h.action = c.a; h.target = c.ref || null; h.teachT = 0;
+    h.actT = ACTION_TIME[c.a] || 8;
+  }
+  function runAction(h, dt){
+    switch (h.action){
+      case 'flee': {
+        const w = nearest(animals, h.x, h.z, 18, a => a.species === 'wolf');
+        if (!w){ h.actT = 0; break; }
+        const d = Math.max(0.01, w.d);
+        moveTo(h, h.x + (h.x - w.e.x) / d * 10, h.z + (h.z - w.e.z) / d * 10, RUN, dt);
+        h.actT = Math.max(h.actT, 1);
+        break;
+      }
+      case 'drink': {
+        const ang = Math.atan2(h.z, h.x);
+        const d = moveTo(h, Math.cos(ang) * POND_R * 0.85, Math.sin(ang) * POND_R * 0.85, WALK, dt);
+        if (d < 1.0){ h.thirst = clamp01(h.thirst - dt * 0.35); if (h.thirst < 0.05) h.actT = 0; }
+        break;
+      }
+      case 'forage': {
+        const b = h.target;
+        if (!b || b.berries <= 0){ h.actT = 0; break; }
+        const d = moveTo(h, b.x, b.z, WALK, dt);
+        if (d < 1.2){ eatBerry(h, b); h.actT = 0; }
+        break;
+      }
+      case 'rest': {
+        h.moving = 0;
+        if (h.fatigue < 0.12) h.actT = 0;
+        break;
+      }
+      case 'follow': {
+        const mom = h.target;
+        if (!mom || !mom.alive){ h.actT = 0; break; }
+        if (dist(h, mom) > 3) moveTo(h, mom.x, mom.z, WALK * 1.3, dt); else h.actT = 0;
+        break;
+      }
+      case 'play': wander(h, dt, WALK * 0.6, 5); break;
+      case 'explore': wander(h, dt, WALK, 25); break;
+      case 'teach': {
+        const kid = h.target;
+        if (!kid || !kid.alive){ h.actT = 0; break; }
+        const dd = dist(h, kid);
+        if (dd > 2.5){ moveTo(h, kid.x, kid.z, WALK, dt); }
+        else {
+          h.moving = 0;
+          h.teachT += dt;
+          if (h.teachT >= 1){
+            h.teachT = 0;
+            for (const f of h.facts.keys()){
+              if (!kid.facts.has(f) && R() < 0.5){
+                learn(kid, f, 'teaching', h);
+              }
+            }
+            if ([...h.facts.keys()].every(f => kid.facts.has(f))) h.actT = 0;
+          }
+        }
+        break;
+      }
+      case 'court': {
+        const m = h.target;
+        if (!m || !m.alive || m.partner || h.partner){ h.actT = 0; break; }
+        const d = moveTo(h, m.x, m.z, WALK, dt);
+        if (d < 2.5 && fertileAdult(h) && fertileAdult(m) && !h.partner && !m.partner){
+          h.partner = m; m.partner = h;
+          log(`${h.name} and ${m.name} formed a bond.`);
+          h.actT = 0;
+        }
+        break;
+      }
+      case 'stay': {
+        const p = h.target;
+        if (!p || !p.alive){ h.actT = 0; break; }
+        if (dist(h, p) > 4) moveTo(h, p.x, p.z, WALK, dt); else h.moving = 0;
+        break;
+      }
+      default: break;
+    }
+  }
+  function eatBerry(h, b){
+    b.berries--; b.regrow = 0; updateBushMesh(b);
+    if (b.type === 'blue'){
+      h.hunger = clamp01(h.hunger - 0.45);
+      learn(h, 'eat_blue', 'trial');
+      observe(h, 'eat_blue', 0.35);
+    } else {
+      h.health = Math.max(0, h.health - 0.35);
+      h.sick = 20;
+      stats.poisoned++;
+      learn(h, 'avoid_red', 'trial');
+      observe(h, 'avoid_red', 0.4);
+      log(`${h.name} ate a red berry and fell ill.`);
+    }
+  }
+  function birthHuman(mother){
+    const father = mother.partner && mother.partner.alive ? mother.partner : null;
+    const sex = R() < 0.5 ? 'M' : 'F';
+    const child = makeHuman({ sex, age: 0, x: mother.x + RR(-0.8, 0.8), z: mother.z + RR(-0.8, 0.8), caregiver: mother, hunger: 0.15 });
+    child.home = { x: mother.x, z: mother.z };
+    stats.births++;
+    log(`${mother.name}${father ? ' and ' + father.name : ''} welcomed a child.`);
+    return child;
+  }
+  function updateHuman(h, dt){
+    h.moving = 0;
+    h.age += dt / YEAR_SEC;
+    h.stage = stageOf(h.age);
+    const mom = h.caregiver && h.caregiver.alive ? h.caregiver : null;
+
+    // body
+    if (h.stage === 'infant' && mom && dist(h, mom) > 8) h.actT = 0; // a lost infant goes to its mother at once
+    let hungerRate = 0.010, thirstRate = 0.015;
+    if (h.stage === 'infant' && mom && dist(h, mom) < 6){ hungerRate = -0.05; thirstRate = -0.05; }
+    h.hunger = clamp01(h.hunger + dt * hungerRate);
+    h.thirst = clamp01(h.thirst + dt * thirstRate);
+    h.fatigue = clamp01(h.fatigue + dt * (h.action === 'rest' ? -0.05 : 0.006));
+    h.fear = Math.max(0, h.fear - dt * 0.05);
+    let near = 0;
+    for (const o of humans) if (o !== h && o.alive && dist(o, h) < 6) near++;
+    h.social = clamp01(h.social + dt * (0.01 * near - 0.003));
+    if (h.sick > 0){ h.sick -= dt; h.health -= dt * 0.01; }
+    if (h.hunger >= 1 || h.thirst >= 1) h.health -= dt * 0.02;
+    else if (h.hunger < 0.5 && h.thirst < 0.5 && h.sick <= 0) h.health = Math.min(1, h.health + dt * 0.01);
+    if (h.health <= 0){
+      kill(h, h.thirst >= 1 ? 'dehydration' : h.hunger >= 1 ? 'starvation' : 'sickness');
+      return;
+    }
+    if (h.age >= 70 || (h.age > 55 && R() < dt * 0.0005 * (h.age - 55))){
+      kill(h, 'old age'); return;
+    }
+
+    // wolves
+    const w = nearest(animals, h.x, h.z, 14, a => a.species === 'wolf');
+    if (w) h.fear = Math.min(1, Math.max(h.fear, 1 - w.d / 14 + 0.3));
+
+    // pregnancy and conception
+    if (h.pregnancy > 0){
+      h.pregnancy -= dt;
+      h.fatigue = clamp01(h.fatigue + dt * 0.004);
+      if (h.pregnancy <= 0){ h.pregnancy = -1; birthHuman(h); }
+    }
+    if (h.sex === 'F' && h.pregnancy < 0 && h.partner && h.partner.alive
+        && h.age >= 18 && h.age <= 40 && h.partner.age >= 18
+        && dist(h, h.partner) < 8 && countHumans() < CAP.human && R() < dt * 0.0007){
+      h.pregnancy = 0.75 * YEAR_SEC;
+    }
+
+    // decisions: keep the current action until it ends, unless a wolf comes close
+    const threatened = w && w.d < 10 && h.action !== 'flee';
+    if (h.actT <= 0 || threatened) setAction(h, decide(h));
+    h.actT -= dt;
+    runAction(h, dt);
+  }
+
+  // ---------------------------------------------------------------- animals
+  function updateAnimal(a, dt){
+    const sp = SPEC[a.species];
+    a.moving = 0;
+    a.age += dt / YEAR_SEC;
+    a.hunger = clamp01(a.hunger + dt * sp.hungerRate);
+    if (a.cooldown > 0) a.cooldown -= dt;
+    if (a.pregnancy > 0){
+      a.pregnancy -= dt;
+      if (a.pregnancy <= 0){ a.pregnancy = -1; birthAnimals(a); }
+    }
+    if (a.hunger >= 1) a.health -= dt * (a.species === 'wolf' ? 0.01 : 0.02);
+    else if (a.health < 1) a.health = Math.min(1, a.health + dt * 0.01);
+    if (a.health <= 0){ kill(a, 'starvation'); return; }
+    if (a.age > sp.life){ kill(a, 'old age'); return; }
+
+    if (a.species === 'wolf'){
+      let tgt = null, tgtD = Infinity;
+      if (a.hunger > 0.5){
+        const pr = nearest(animals, a.x, a.z, 30, p => p.species !== 'wolf');
+        if (pr){ tgt = pr.e; tgtD = pr.d; }
+        if (a.hunger > 0.9 && !pr){
+          const hm = nearest(humans, a.x, a.z, 22, h => h.stage !== 'elder' && adultsNear(h.x, h.z, 6) < 2);
+          if (hm && (!tgt || hm.d < tgtD + 8)){ tgt = hm.e; tgtD = hm.d; }
+        }
+      }
+      if (tgt){
+        moveTo(a, tgt.x, tgt.z, sp.run, dt);
+        if (tgtD < 1.4){
+          if (tgt.kind === 'human'){
+            if (R() < dt * 0.3){ kill(tgt, 'a wolf attack'); stats.wolfKills++; }
+          } else if (R() < dt * 0.5 && !inCover(tgt.x, tgt.z)){
+            kill(tgt, 'predation');
+            a.hunger = clamp01(a.hunger - 0.9);
+          }
+        }
+      } else {
+        wander(a, dt, sp.walk, 14);
+      }
+    } else {
+      const th = nearest(animals, a.x, a.z, sp.flee, p => p.species === 'wolf');
+      if (th){
+        const d = Math.max(0.01, th.d);
+        moveTo(a, a.x + (a.x - th.e.x) / d * 10, a.z + (a.z - th.e.z) / d * 10, sp.run, dt);
+      } else {
+        if (a.wp && dist(a, a.wp) < 1.0){
+          a.hunger = clamp01(a.hunger - dt * 0.15); // graze at the spot
+          a.wpT -= dt;
+          if (a.wpT <= 0) a.wp = null;
+        } else {
+          wander(a, dt, sp.walk, 12);
+        }
+      }
+    }
+
+    // breeding
+    if (a.sex === 'F' && a.age >= sp.adult && a.pregnancy < 0 && a.cooldown <= 0 && a.hunger < 0.6
+        && R() < dt * sp.breed){
+      const mate = nearest(animals, a.x, a.z, 10, m => m.sex === 'M' && m.species === a.species && m.age >= sp.adult);
+      if (mate && countSpecies(a.species) < CAP[a.species]){
+        a.pregnancy = sp.gest;
+        a.cooldown = sp.cool;
+      }
+    }
+  }
+  function birthAnimals(mother){
+    const sp = SPEC[mother.species];
+    const n = RI(sp.litter[0], sp.litter[1]);
+    for (let i = 0; i < n; i++){
+      if (countSpecies(mother.species) >= CAP[mother.species]) break;
+      spawnAnimal(mother.species, mother.x + RR(-1, 1), mother.z + RR(-1, 1), 0,
+        R() < 0.5 ? 'M' : 'F', mother.home);
+    }
+  }
+
+  // ---------------------------------------------------------------- simulation step
+  let pruneTimer = 0, bushTimer = 0;
+  function stepSim(dt){
+    simTime += dt;
+    for (const b of bushes){
+      if (b.berries < 3){
+        b.regrow += dt;
+        if (b.regrow > 45){ b.berries++; b.regrow = 0; updateBushMesh(b); }
+      }
+    }
+    for (let i = 0; i < humans.length; i++) if (humans[i].alive) updateHuman(humans[i], dt);
+    for (let i = 0; i < animals.length; i++) if (animals[i].alive) updateAnimal(animals[i], dt);
+    pruneTimer += dt;
+    if (pruneTimer > 30){ pruneTimer = 0; prune(); }
+  }
+  function prune(){
+    for (const list of [humans, animals]){
+      for (let i = list.length - 1; i >= 0; i--){
+        if (!list[i].alive){
+          if (list[i].mesh) scene.remove(list[i].mesh);
+          if (list[i] === selected) selected = null;
+          list.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- scene update
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.35, 28),
+    new THREE.MeshBasicMaterial({ color: 0xd9a441, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2; ring.visible = false; scene.add(ring);
+
+  const NIGHT = new THREE.Color(0x0c1320), DAY = new THREE.Color(0x9cc6dd), tmpCol = new THREE.Color();
+  function updateSky(){
+    const dayFrac = (simTime % DAY_SEC) / DAY_SEC;
+    const ang = dayFrac * Math.PI * 2 - Math.PI / 2;
+    const sunY = Math.sin(ang);
+    const dl = clamp01(sunY * 1.6 + 0.12);
+    sun.position.set(Math.cos(ang) * 90, Math.max(sunY, -0.2) * 90, 30);
+    sun.target.position.set(0, 0, 0);
+    sun.intensity = 0.12 + 1.0 * dl;
+    hemi.intensity = 0.3 + 0.5 * dl;
+    tmpCol.copy(NIGHT).lerp(DAY, dl);
+    scene.background.copy(tmpCol);
+    scene.fog.color.copy(tmpCol);
+    return dayFrac;
+  }
+
+  function syncMeshes(t){
+    for (const h of humans){
+      if (!h.mesh) continue;
+      h.mesh.visible = h.alive;
+      if (!h.alive) continue;
+      h.mesh.position.set(h.x, terrainH(h.x, h.z), h.z);
+      h.mesh.rotation.y = h.heading;
+      const s = h.stage === 'infant' ? 0.42 : h.stage === 'child' ? 0.68 : 1;
+      h.mesh.scale.setScalar(s);
+      const swing = h.moving > 0 ? Math.sin(t * 7 + h.id) * 0.6 : 0;
+      h.mesh.userData.legs[0].rotation.x = swing;
+      h.mesh.userData.legs[1].rotation.x = -swing;
+    }
+    for (const a of animals){
+      if (!a.mesh) continue;
+      a.mesh.visible = a.alive;
+      if (!a.alive) continue;
+      const base = terrainH(a.x, a.z);
+      const bob = a.species === 'rabbit' && a.moving > 0 ? Math.abs(Math.sin(t * 9 + a.id)) * 0.18 : 0;
+      a.mesh.position.set(a.x, base + bob, a.z);
+      a.mesh.rotation.y = a.heading;
+      a.mesh.scale.setScalar(a.age < 0.6 ? 0.6 : 1);
+      if (a.mesh.userData.legs){
+        const swing = a.moving > 0 ? Math.sin(t * 8 + a.id) * 0.5 : 0;
+        a.mesh.userData.legs.forEach((p, i) => { p.rotation.x = (i % 2 ? -swing : swing); });
+      }
+    }
+    if (selected && selected.alive && selected.mesh){
+      ring.visible = true;
+      ring.position.set(selected.x, terrainH(selected.x, selected.z) + 0.08, selected.z);
+      ring.scale.setScalar(selected.kind === 'human' ? 1 : 1.4);
+    } else ring.visible = false;
+  }
+
+  // ---------------------------------------------------------------- camera and input
+  let yaw = 0.7, pitch = 0.5, dist2 = 62;
+  const tgt = new THREE.Vector3(0, 0, 0);
+  let drag = null;
+  canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, moved: 0, down: true }; });
+  window.addEventListener('pointermove', e => {
+    if (!drag || !drag.down) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    drag.moved += Math.abs(dx) + Math.abs(dy);
+    if (drag.moved > 4){
+      yaw -= dx * 0.005;
+      pitch = Math.min(1.35, Math.max(0.15, pitch + dy * 0.004));
+    }
+  });
+  window.addEventListener('pointerup', e => {
+    if (drag && drag.down && drag.moved <= 4) pick(e.clientX, e.clientY);
+    if (drag) drag.down = false;
+  });
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    dist2 = Math.min(150, Math.max(14, dist2 * Math.exp(e.deltaY * 0.001)));
+  }, { passive: false });
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+  function pick(cx, cy){
+    mouse.set(cx / window.innerWidth * 2 - 1, -(cy / window.innerHeight) * 2 + 1);
+    ray.setFromCamera(mouse, camera);
+    const objs = [];
+    for (const e of humans) if (e.alive && e.mesh) objs.push(e.mesh);
+    for (const e of animals) if (e.alive && e.mesh) objs.push(e.mesh);
+    const hits = ray.intersectObjects(objs, true);
+    selected = null;
+    if (hits.length){
+      let o = hits[0].object;
+      while (o && !o.userData.entity) o = o.parent;
+      if (o) selected = o.userData.entity;
+    }
+    showNote(selected ? (selected.kind === 'human' ? selected.name : selected.species) : 'Nothing there.');
+  }
+  let noteTimer = 0;
+  function showNote(text){
+    const el = document.getElementById('note');
+    el.textContent = text; el.style.display = 'block';
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => { el.style.display = 'none'; }, 1400);
+  }
+
+  const follow = document.getElementById('follow');
+  const followPoint = new THREE.Vector3();
+  function updateCamera(){
+    if (follow.checked && selected && selected.alive){
+      followPoint.set(selected.x, terrainH(selected.x, selected.z) + 1, selected.z);
+      tgt.lerp(followPoint, 0.08);
+    } else {
+      tgt.lerp(new THREE.Vector3(0, 0, 0), 0.02);
+    }
+    const cp = Math.cos(pitch), sp2 = Math.sin(pitch);
+    camera.position.set(tgt.x + dist2 * cp * Math.sin(yaw), tgt.y + dist2 * sp2 + 4, tgt.z + dist2 * cp * Math.cos(yaw));
+    camera.lookAt(tgt);
+  }
+
+  // ---------------------------------------------------------------- controls
+  const pauseBtn = document.getElementById('pause');
+  pauseBtn.addEventListener('click', () => {
+    paused = !paused;
+    pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    pauseBtn.setAttribute('aria-pressed', String(paused));
+  });
+  const speedBtns = [...document.querySelectorAll('.sp')];
+  function setSpeed(v){
+    speed = v;
+    speedBtns.forEach(b => b.classList.toggle('on', Number(b.dataset.speed) === v));
+  }
+  speedBtns.forEach(b => b.addEventListener('click', () => setSpeed(Number(b.dataset.speed))));
+  setSpeed(1);
+  document.getElementById('newWorld').addEventListener('click', () => {
+    const s = (Math.random() * 1e9) | 0;
+    location.href = location.pathname + '?seed=' + s;
+  });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' && e.target === document.body){ e.preventDefault(); pauseBtn.click(); }
+  });
+
+  // ---------------------------------------------------------------- HUD
+  const clockEl = document.getElementById('clock');
+  const countsEl = document.getElementById('counts');
+  const statsEl = document.getElementById('stats');
+  const inspectEl = document.getElementById('inspect');
+  const journalEl = document.getElementById('journal');
+  let lastJournalLen = -1, hudAcc = 0;
+
+  function esc(s){ return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+  function bar(label, v, cls){
+    return `<div class="rowbar"><div class="lab"><span>${label}</span><span>${Math.round(v * 100)}%</span></div>` +
+      `<div class="track"><i class="${cls || ''}" style="width:${Math.round(clamp01(v) * 100)}%"></i></div></div>`;
+  }
+  function renderHUD(dayFrac){
+    const year = Math.floor(simTime / YEAR_SEC) + 1;
+    const day = Math.floor((simTime % YEAR_SEC) / DAY_SEC) + 1;
+    const hr = Math.floor(dayFrac * 24), mn = Math.floor((dayFrac * 24 - hr) * 60);
+    clockEl.innerHTML = `Year <b>${year}</b> &middot; Day ${day} &middot; ${String(hr).padStart(2, '0')}:${String(mn).padStart(2, '0')}`;
+
+    const hAlive = humans.filter(h => h.alive);
+    const st = { infant: 0, child: 0, adult: 0, elder: 0 };
+    hAlive.forEach(h => st[h.stage]++);
+    const rab = countSpecies('rabbit'), deer = countSpecies('deer'), wolves = countSpecies('wolf');
+    countsEl.innerHTML = `<span>People <i>${hAlive.length}</i></span><span>Rabbits <i>${rab}</i></span>` +
+      `<span>Deer <i>${deer}</i></span><span>Wolves <i>${wolves}</i></span>`;
+
+    statsEl.innerHTML = [
+      ['People alive', hAlive.length],
+      ['Infants / children / adults / elders', `${st.infant} / ${st.child} / ${st.adult} / ${st.elder}`],
+      ['Births', stats.births],
+      ['Human deaths', stats.humanDeaths],
+      ['Wolf attacks on people', stats.wolfKills],
+      ['Facts learned', stats.learned],
+      ['Poisonings', stats.poisoned],
+      ['Animal deaths', stats.animalDeaths]
+    ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+
+    if (selected && selected.alive){
+      const e = selected;
+      if (e.kind === 'human'){
+        const facts = [...e.facts.entries()];
+        inspectEl.innerHTML =
+          `<div><strong>${esc(e.name)}</strong>, ${e.sex === 'M' ? 'man' : 'woman'}, age ${e.age.toFixed(1)} (${e.stage})</div>` +
+          `<div class="muted">Doing: ${esc(e.action)}${e.partner ? ' &middot; with ' + esc(e.partner.name) : ''}${e.pregnancy > 0 ? ' &middot; expecting' : ''}</div>` +
+          `<div style="height:8px"></div>` +
+          bar('Hunger', e.hunger, 'warm') + bar('Thirst', e.thirst, 'cool') +
+          bar('Tiredness', e.fatigue, 'warm') + bar('Fear', e.fear, 'warm') + bar('Health', e.health) +
+          `<div style="margin-top:8px" class="muted">Knows</div>` +
+          (facts.length
+            ? `<ul class="facts">${facts.map(([k, f]) => `<li>${esc(FACT_TEXT[k])}<div class="prov">learned ${esc(f.prov)}${f.from && f.from !== 'nature' ? ' from ' + esc(f.from) : ''}</div></li>`).join('')}</ul>`
+            : `<div class="muted" style="margin-top:4px">Nothing learned yet. Instincts only.</div>`);
+      } else {
+        inspectEl.innerHTML =
+          `<div><strong>${e.species[0].toUpperCase() + e.species.slice(1)}</strong>, ${e.sex === 'M' ? 'male' : 'female'}, age ${e.age.toFixed(1)}</div>` +
+          `<div style="height:8px"></div>` + bar('Hunger', e.hunger, 'warm') + bar('Health', e.health) +
+          (e.pregnancy > 0 ? `<div class="muted">Pregnant</div>` : '');
+      }
+    } else {
+      inspectEl.innerHTML = `<span class="muted">Click a person or animal to see what it feels and knows.</span>`;
+    }
+
+    if (journalVersion !== lastJournalLen){
+      lastJournalLen = journalVersion;
+      journalEl.innerHTML = journal.slice(0, 40).map(j => {
+        const y = Math.floor(j.t / YEAR_SEC) + 1, d = Math.floor((j.t % YEAR_SEC) / DAY_SEC) + 1;
+        return `<li><time>Year ${y}, day ${d}</time>${esc(j.text)}</li>`;
+      }).join('');
+    }
+  }
+
+  // ---------------------------------------------------------------- loop
+  let last = performance.now(), acc = 0;
+  function frame(now){
+    const wall = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    if (!paused){
+      acc += wall * speed;
+      let n = 0;
+      while (acc >= FIXED && n < 400){ stepSim(FIXED); acc -= FIXED; n++; }
+      if (n >= 400) acc = 0;
+    }
+    const dayFrac = updateSky();
+    syncMeshes(now / 1000);
+    updateCamera();
+    renderer.render(scene, camera);
+    hudAcc += wall;
+    if (hudAcc > 0.2){ hudAcc = 0; renderHUD(dayFrac); }
+    requestAnimationFrame(frame);
+  }
+  log('Spring of year one. Nobody here has ever seen a berry, a fire, or a wolf\'s teeth.');
+  renderHUD(0);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
